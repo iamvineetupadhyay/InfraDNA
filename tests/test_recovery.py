@@ -127,6 +127,43 @@ def test_legacy_snapshot_does_not_reactivate_stopped_binding():
     assert enrich(s.model_copy(deep=True)) == s
 
 
+def test_mixed_workload_recovery():
+    """Use invented workloads for reproducible public regression checks."""
+    s = sample(proxy=True)
+    web = assets(s, "container")[0]
+    web.attributes.update(
+        digest="example/web@sha256:" + "b" * 64,
+        networks=["bridge"],
+        ports=["127.0.0.1:8080:80/tcp", "::1:8080:80/tcp"],
+    )
+    inactive = web.model_copy(deep=True)
+    inactive.name = "archived"
+    inactive.attributes["state"] = "exited"
+    s.assets["local:container:archived"] = inactive
+    s = enrich(s)
+    assert enrich(s.model_copy(deep=True)) == s
+    assert render(s, "mermaid").count('["container: ') == 1
+    assert render(s, "mermaid-full").count('["container: ') == 2
+    paths = [
+        edge
+        for edge in application_edges(s, application_ids(s))
+        if edge.kind == "matches" and s.assets[edge.source_id].type == "upstream"
+    ]
+    assert len(paths) == 1 and paths[0].confidence == "inferred"
+    assert s.assets[paths[0].target_id].attributes["processes"] == ["api"]
+    draft = render(s, "compose")
+    doc = yaml.safe_load(draft)
+    assert set(doc["services"]) == {"web"}
+    service = doc["services"]["web"]
+    assert service["image"] == web.attributes["digest"]
+    assert service["network_mode"] == "bridge"
+    assert set(service["ports"]) == {"127.0.0.1:8080:80/tcp", "[::1]:8080:80/tcp"}
+    assert service["environment"]["DATABASE_URL"].startswith("${INFRA_")
+    assert doc["volumes"][service["volumes"][0]["source"]]["external"]
+    assert "Skipped 1" in draft
+    assert "without a matching Docker publication" in draft
+
+
 @pytest.mark.skipif(
     not (os.getenv("INFRADNA_REGRESSION_FILE") or os.getenv("INFRADNA_REGRESSION_ID")),
     reason="Private snapshot not provided",
@@ -162,57 +199,28 @@ def test_private_inventory_regression(monkeypatch):
     finally:
         db.close()
     assert enrich(s.model_copy(deep=True)) == s
-    assert len(s.assets) == 269 and len(assets(s, "service")) == 214
-    assert len(assets(s, "socket")) == 16
-    assert sum(not a.attributes["processes"] for a in assets(s, "socket")) == 15
+    # Check archive-specific behavior without publishing a real host's inventory.
     ids = application_ids(s)
-    assert len(ids) == 12 and len(application_edges(s, ids)) == 11
-    assert not any(s.assets[k].type == "service" for k in ids)
-    assert sum(e.kind == "configured-port" for e in s.relationships) == 2
-    assert sum(e.kind == "publishes" for e in s.relationships) == 2
-    routes = [
-        e
-        for e in s.relationships
-        if e.kind == "matches" and s.assets[e.source_id].type == "upstream"
-    ]
-    assert len(routes) == 1 and routes[0].confidence == "inferred"
-    target = s.assets[routes[0].target_id]
-    assert (
-        target.type == "socket"
-        and target.name.startswith("tcp ")
-        and target.attributes["processes"]
-    )
-    active = [a for a in s.assets.values() if running(a)]
-    assert len(active) == 1 and len(assets(s, "container")) == 3
-    assert render(s, "mermaid").count('["container: ') == 1
-    assert render(s, "mermaid-full").count('["container: ') == 3
+    for edge in application_edges(s, ids):
+        assert edge.source_id in ids and edge.target_id in ids
+    for edge in s.relationships:
+        if edge.kind == "publishes":
+            assert running(s.assets[edge.source_id])
+        if edge.kind == "matches" and s.assets[edge.source_id].type == "upstream":
+            assert edge.confidence == "inferred"
+    containers = assets(s, "container")
+    active = [a for a in containers if running(a)]
+    assert render(s, "mermaid").count('["container: ') == len(active)
+    assert render(s, "mermaid-full").count('["container: ') == len(containers)
     draft = render(s, "compose")
     doc = yaml.safe_load(draft)
-    assert list(doc["services"]) == [active[0].name]
-    service = doc["services"][active[0].name]
-    assert (
-        len(service["environment"])
-        == len(active[0].attributes["environment_keys"])
-        == 11
-    )
-    assert all(
-        value.startswith("${INFRA_") and ":?" in value
-        for value in service["environment"].values()
-    )
-    assert (
-        service["network_mode"] == "bridge"
-        and service["image"] == active[0].attributes["digest"]
-    )
-    assert (
-        len(service["ports"]) == 2
-        and len({p.rsplit(":", 2)[1] for p in service["ports"]}) == 1
-    )
-    assert (
-        len(service["volumes"]) == 1
-        and doc["volumes"][service["volumes"][0]["source"]]["external"]
-    )
-    assert "Skipped 2" in draft
-    assert "without a matching Docker publication" in draft
+    assert set(doc["services"]) <= {a.name for a in active}
+    for service in doc["services"].values():
+        assert all(
+            value.startswith("${INFRA_") and ":?" in value
+            for value in service.get("environment", {}).values()
+        )
+    assert all(volume["external"] for volume in doc["volumes"].values())
     if os.getenv("INFRADNA_CHECK_COMPOSE") == "1":
         result = subprocess.run(
             ["docker", "compose", "-f", "-", "config", "--no-interpolate", "--quiet"],

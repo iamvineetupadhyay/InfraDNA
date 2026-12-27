@@ -1,81 +1,136 @@
-# InfraDNA 0.1.5
+# InfraDNA
 
-Linux inventory, snapshot history and recovery drafts for servers you administer. Run from Python 3.12+ on Linux, macOS or Windows. Local scans require Linux. Remote scans require an OpenSSH client and an authorized account. No remote agent, automatic sudo, telemetry, deployment or backup.
+**See what's running on a Linux server and spot what changed.** InfraDNA takes read-only inventory snapshots over SSH or locally on Linux. Open the dashboard to follow an Nginx route, find the process behind a listening port, or compare two deployments.
 
-[Watch a short synthetic demo](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/demo.webm) · [Overview](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/overview.png) · [Topology](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/map.png) · [Changes](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/changes.png)
+[Install](#install-and-start) · [Connect a host](#connect-a-linux-server) · [Try the demo](#try-the-demo-without-a-server) · [CLI commands](#cli-guide) · [Exports](#compare-and-export) · [Troubleshooting](#troubleshooting) · [Feedback](#feedback-and-security)
 
-## Start here
-
-Install from PyPI using Python 3.12+ inside a virtual environment (or with `pipx`). The dashboard is already bundled, so no Node installation is needed to run it.
+Already using a Python 3.12+ virtual environment? Start here.
 
 ```sh
 python -m pip install infradna
 infradna dashboard
 ```
 
-From a source checkout, use a virtual environment:
+Open the private link printed in your terminal. To explore without a server, [watch the demo](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/demo.webm) or preview the [overview](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/overview.png), [infrastructure map](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/map.png) and [snapshot comparison](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/changes.png).
+
+| Question | Where to look |
+| --- | --- |
+| What's listening on this port? | **Overview** lists sockets, visible process owners and coverage gaps. |
+| Where does this request go? | **Infrastructure map** shows configured Nginx routes, inferred backends and Docker connections. |
+| What changed since yesterday? | **Changes** compares two snapshots of the same host. |
+| What would I need to rebuild? | **Exports** offers inventory reports, Mermaid diagrams and a Docker Compose draft for review. |
+
+No remote agent, telemetry or cloud account is required. Snapshots stay on the computer running InfraDNA. InfraDNA does not back up application data or deploy a recovery draft.
+
+## Install and start
+
+Use **Python 3.12 or newer** on Windows, macOS or Linux. For remote scans, install the OpenSSH client (`ssh` and `ssh-keygen`) on this computer. Local scans require Linux. The [PyPI package](https://pypi.org/project/infradna/) includes the dashboard, so you can skip Node.js unless you're editing the frontend.
+
+### Windows PowerShell
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python -m pip install .
-.\.venv\Scripts\infradna dashboard
+.\.venv\Scripts\python.exe -m pip install infradna
+.\.venv\Scripts\infradna.exe dashboard
 ```
 
+If you use another supported Python version, change `-3.12` accordingly. These commands work without activating a PowerShell script. For the shorter commands below, activate the environment with `.\.venv\Scripts\Activate.ps1` or replace `infradna` with `.\.venv\Scripts\infradna.exe`.
+
+### Linux or macOS
+
 ```sh
+python3 --version
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+. .venv/bin/activate
+python -m pip install infradna
 infradna dashboard
 ```
 
-To install the release wheel instead, run `python -m pip install dist/infradna-0.1.5-py3-none-any.whl`. Examples below assume an activated environment. In Windows PowerShell run `.\.venv\Scripts\Activate.ps1` or call the executables directly.
+### Open your dashboard
 
-Open the **private link printed in the terminal** to enable host registration and scans. The page removes its token from the address bar and keeps it in tab session storage. Keep the link private. In Hosts, fill in the SSH profile, select the key and click Test & save. Select Scan, review collector permissions and start. Watch progress or cancel. The completed snapshot opens automatically. Use the snapshot selector, inspect a node or edge on the map, compare an older capture in Changes, then download an export.
+Open the **private session link printed in the terminal**. Keep the terminal running. The browser removes the session token from the address bar and keeps it in that tab. Never share the link, including in a screenshot.
 
-In a fresh browser session the plain address http://127.0.0.1:9090/ is read-only. Use `infradna dashboard --read-only` to disable changes on the server. Ctrl+C stops the server. A new process creates a new token. If port 9090 is busy, select another with `--port 9091`.
-
-### Try without a server
-
-From the checkout, run these commands in a separate PowerShell window. The two synthetic snapshots change a web image and published port. No network discovery runs.
-
-```powershell
-.\.venv\Scripts\python -m pip install ".[test]"
-.\.venv\Scripts\python tests/demo.py
-$env:INFRADNA_HOME="$PWD\.demo"
-.\.venv\Scripts\infradna dashboard --read-only --port 9091
-```
-
-On Unix use `python -m pip install ".[test]"`, `python tests/demo.py` and `INFRADNA_HOME="$PWD/.demo" infradna dashboard --read-only --port 9091`. Close the demo terminal when done to keep live profiles separate.
-
-## Connect an EC2 instance from the dashboard
-
-1. Open Hosts. Enter the instance IP address or EC2 DNS name and use the account for your image (typically ubuntu or ec2-user).
-2. Select **Choose PEM or SSH key** and pick the private key in the native desktop window. This requires tkinter on the computer running the dashboard. Alternatively use an SSH agent or default SSH identities. Never paste a private key into a form.
-3. Click **Test & save**. No AWS account access or CLI setup is required. A saved host key or trusted OpenSSH known_hosts entry works automatically. For a new server, InfraDNA displays the ED25519 fingerprint before attempting login. Compare it with a trusted source such as the administrator or instance system log, then click **Fingerprint matches · connect**. A different key stops the connection.
-   - Optional EC2 verification is under **Advanced settings** and defaults to off. If enabled for an unknown host, it looks up the address using the configured AWS CLI v2 account and region. This requires ec2:DescribeInstances and ec2:GetConsoleOutput. InfraDNA checks the host key against the boot log in memory.
-   - The profile name defaults to the address with a host- prefix. Set a custom name, port or independent fingerprint under **Advanced settings**.
-   - If the instance cannot be identified, the boot log lacks a unique ED25519 entry or AWS is unavailable, verify independently using [AWS's host fingerprint instructions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html). Never approve a mismatched host key. No automatic trust on first use.
-4. InfraDNA runs hostname over SSH and saves the profile only after login succeeds. The browser receives a basename and temporary selection reference. The private key stays local and only the file path is stored. Keep that file in place. Use **Change key** to replace the local reference for an existing profile.
-5. Choose Scan and review the collectors. Allow the SSH port from your own network and ensure a route exists. Each user runs a local dashboard with their own authorized SSH credentials.
-
-### When PowerShell works but Test & save fails
-
-Use the same exact destination, port, SSH account and private key. InfraDNA uses OpenSSH in batch mode and skips personal SSH configuration. With a selected file it sets IdentitiesOnly=yes, while an ordinary ssh -i session can also use other identities. If the key requires a passphrase, unlock it locally in your agent. A failed login with a selected file triggers a local ssh-keygen readability check only. It discards the public key and never retries the server automatically.
-
-## Capture real inventory
-
-For CLI registration, verify the server fingerprint independently and establish its trusted entry in known_hosts before scanning. A changed or unknown host key is rejected. Use a least-privileged account. Unlock encrypted SSH keys in an agent. Use `--key PATH` for a specific local identity file or omit it for the agent and default identities. The browser cannot submit arbitrary key paths or upload key files. SSH uses direct addresses and public-key authentication in batch mode. It ignores SSH config files and disables forwarding. A VPN or direct network route is required. Set INFRADNA_KNOWN_HOSTS to use a separate verified file for testing.
+The default address is `http://127.0.0.1:9090/`. In a fresh tab without a token you can view history but cannot add hosts or start scans. Use `Ctrl+C` to stop the dashboard. After restarting, open the new link.
 
 ```sh
-infradna host add staging --host staging.example.org --user inventory --port 22
+infradna dashboard --port 9091
+```
+
+To disable writes for the entire session, start with `infradna dashboard --read-only`. Use a trusted computer. Other local processes can read the API. Keep the dashboard on loopback and off public proxies.
+
+## Connect a Linux server
+
+Only scan systems you administer or have permission to inspect. For a first connection with a PEM file, the dashboard is the easiest route.
+
+1. Open **Hosts** and enter the server IP or DNS name and SSH user. Common EC2 usernames are `ubuntu` for Ubuntu and `ec2-user` for Amazon Linux. Check your image's documentation.
+2. Select **Choose PEM or SSH key** and choose the local file. Alternatively, use an SSH agent or your default keys. Never paste a private key into the browser. The profile stores the file path, so leave the key in place.
+3. If needed, open **Advanced settings** to set a profile name such as `staging` and a custom port. Select **Test & save**.
+4. For a new host, compare the displayed ED25519 **server** fingerprint with a trusted source, such as your administrator or the [EC2 system log](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html). The PEM key pair fingerprint identifies a different key. Choose **Fingerprint matches · connect** only after verification. Stop if the key changes unexpectedly.
+5. Select **Scan** next to the saved profile. Review collector permissions and select **Start scan**. Leave Docker and elevated process visibility off unless you have explicit authorization.
+6. Open **Overview** and review collector status before interpreting the map. Run another scan of the same profile to use **Changes**.
+
+A trusted OpenSSH `known_hosts` entry or a previously verified host key works automatically. AWS CLI setup is optional. To use **Verify new EC2 hosts automatically with AWS CLI**, configure the correct AWS account and region with `ec2:DescribeInstances` and `ec2:GetConsoleOutput` access. Manual verification remains available without AWS credentials.
+
+## Try the demo without a server
+
+Use a separate terminal in a [source checkout](#install-from-source) with its test dependencies installed. The demo writes two synthetic snapshots into `.demo` in the current directory. It does not connect to a host.
+
+**PowerShell**
+
+```powershell
+.\.venv\Scripts\python.exe tests/demo.py
+$env:INFRADNA_HOME = "$PWD\.demo"
+.\.venv\Scripts\infradna.exe dashboard --read-only --port 9091
+```
+
+**Linux or macOS**
+
+```sh
+python tests/demo.py
+INFRADNA_HOME="$PWD/.demo" infradna dashboard --read-only --port 9091
+```
+
+Open `http://127.0.0.1:9091/` and choose **Changes**. You should see the example web image change from `v1` to `v2` and its published port from `8080` to `8081`. Close the demo terminal when done so subsequent commands use your regular inventory.
+
+## CLI guide
+
+These examples assume the virtual environment is active. Use `--help` on any command for its options.
+
+```sh
+infradna --help
+infradna host add --help
+infradna scan --help
+infradna dashboard --help
+```
+
+### Scan over SSH
+
+If you saved a profile in the dashboard, skip registration and use its name from `infradna host list`. For CLI registration, verify the server in OpenSSH `known_hosts` first. Replace the example hostname and username with yours. Omit `--key` for the SSH agent or default keys.
+
+```sh
+infradna host add staging --host staging.example.org --user ubuntu --key "$HOME/.ssh/staging.pem" --port 22
 infradna host list
 infradna scan --profile staging
 infradna snapshots --profile staging
-infradna scan --profile staging --profile qa --parallel 2 --json
-infradna scan --local --collectors system,resources,network,services,nginx
 ```
 
-Register both profiles before the multi-host example. The CLI and dashboard each default to one target at a time, configurable up to four with `--parallel`. The dashboard admits up to eight active or queued jobs. Timeouts default to 10 seconds per command and 60 seconds total. Use `--timeout` and `--total` to adjust. Each stdout and stderr stream is capped at 2 MiB. A transient SSH connection failure gets one retry. Authorization failures stop immediately. JSON mode writes one snapshot per line to stdout.
+A scan prints the profile, snapshot ID, asset count and collector statuses. Save the ID for comparison or export. Registration alone does not test the connection. Use a different profile for a replacement machine.
+
+### Choose what to collect
+
+| Task | Command |
+| --- | --- |
+| Scan this Linux machine | `infradna scan --local` |
+| Check only networking and Nginx | `infradna scan --profile staging --collectors network,nginx` |
+| Add Docker inventory with existing permission | `infradna scan --profile staging --docker` |
+| Allow the optional socket check for this SSH scan | `infradna scan --profile staging --privileged-owners` |
+| Increase the command and overall timeouts in seconds | `infradna scan --profile staging --timeout 20 --total 120` |
+| Scan two registered profiles concurrently | `infradna scan --profile staging --profile qa --parallel 2 --json` |
+| List all saved snapshots | `infradna snapshots` |
+
+The CLI and dashboard default to one target at a time. Use `--parallel` for up to four. The dashboard admits up to eight active or queued jobs. Timeouts default to 10 seconds per command and 60 seconds total. Each stdout and stderr stream is capped at 2 MiB. A transient SSH connection failure gets one retry. Authentication failures stop immediately. JSON mode writes one snapshot per line to stdout. Keep this output out of public logs.
+
+## Collectors and permissions
 
 | Collector | Coverage and limitations |
 | --- | --- |
@@ -96,11 +151,9 @@ The **Process visibility** checkbox allows one fixed `sudo -n /usr/bin/ss -H -ln
 
 The Nginx reader uses the first main configuration found under /etc/nginx, /usr/local/nginx/conf, /usr/local/etc/nginx or /opt/nginx/conf. It expands includes in place under that tree, skips sensitive file extensions and limits traversal to 24 levels, 512 files and 4 MiB. It records selected routing fields, omitting redirect values, headers, credentials and upstream URL paths. Configurations elsewhere, inside containers or behind unreadable files may be invisible. A dynamic backend remains unresolved. Review coverage notes for skipped includes. The snapshot records configuration on disk and cannot prove which version workers loaded or which route handled a request.
 
-Exit codes are 0 for success, 1 for runtime or connection failures, 2 for invalid arguments or storage conflicts, 3 for SSH authentication or key verification failure and 4 for incomplete discovery. A partial result is usable. Review all collector statuses. Missing data from incomplete collectors and their dependent edges is unknown. Stable identifiers are scoped to the profile and use Compose project, service and replica when available. Treat each profile as one machine. Use a new profile ID for a replacement host.
+## Compare and export
 
-## Compare, export and retain
-
-Replace OLD and NEW with IDs returned by scans on the same host. Exports use new filenames and never overwrite existing files.
+Run `infradna snapshots --profile staging` to find snapshot IDs. Replace `OLD` and `NEW` below with IDs from the same host, older first. Run these commands in a private directory outside the checkout. Exports need a new filename each time.
 
 ```sh
 infradna diff OLD NEW
@@ -115,18 +168,60 @@ infradna reconstruct NEW --format compose --output compose.draft.yml
 
 A configured route describes what the readable Nginx files say. Dashed matches are inferences from local TCP endpoints or container names. They do not prove ownership, connectivity or traffic. Check the coverage notes for hidden process counts and skipped directives. InfraDNA reinterprets earlier snapshots in memory when opened. The archived database rows and previously downloaded files remain unchanged.
 
+### Review a recovery draft
+
 Compose includes only running Docker containers. Stopped containers retain their configured ports in inventory. Conflicting host bindings are omitted on all affected services with a warning. IPv4 and IPv6 bindings for the same port remain separate. Host services and Nginx configuration need a separate recovery plan.
 
 Review drafts in isolation. Supply unresolved variables, host paths, registry access, external networks, volume backups, build settings, custom commands, health checks and permissions manually. Check bind addresses and access controls. No application data or secret values are recovered. The draft is never run automatically.
 
-SQLite lives under ~/.infradna or INFRADNA_HOME. Use a private directory and restrict the directory, exports and downloaded files with OS permissions, especially Windows ACLs. The snapshot limit is 1000 by default. Set INFRADNA_LIMIT to change it. Writes stop at the limit. Export first and then use `infradna delete ID` for permanent record removal. Profiles store key paths only. Hostnames, resource names, filesystem paths and topology can be sensitive. Redaction cannot recognize every unusual secret embedded in resource names. Review exports before sharing.
+## Storage and cleanup
 
-### Local API
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `INFRADNA_HOME` | `~/.infradna` | Private directory for `inventory.db` with profiles and snapshot history |
+| `INFRADNA_LIMIT` | `1000` | Maximum snapshots across profiles. Writes stop at the limit. |
+| `INFRADNA_KNOWN_HOSTS` | OpenSSH defaults | Optional path to a separate, verified host key file |
+
+Use OS permissions to restrict the data directory and exports to your account. Inventories can reveal hostnames, resource names, paths, addresses and network relationships. Redaction cannot recognize every secret embedded in a name. Review files before sharing.
+
+To free space, first export the record and verify the export. Only then run `infradna delete ID` with the specific snapshot ID. **Deletion is permanent.** Uninstalling with `python -m pip uninstall infradna` leaves your data and exports intact.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `infradna` is missing | Activate the same environment used for installation. Check `python -m pip show infradna`. |
+| Dashboard opens in read-only mode | Use the latest private link from the terminal. Check that you started the dashboard without `--read-only`. |
+| Key picker does not open | The native dialog needs a desktop with tkinter. Use an SSH agent or register a verified host with the CLI instead. |
+| SSH times out | Confirm the hostname, port, VPN or network route, and access from your machine to the instance. |
+| SSH login fails | Confirm the image's login user, local key file permissions and agent state. Unlock encrypted keys in your SSH agent first. |
+| A server fingerprint changed | Stop and check the host identity through an independent trusted source. Do not bypass the warning. |
+| Some owners or routes are missing | Check **Overview** for coverage notes. The SSH account may lack access to process details or included Nginx files. |
+| No services in a Compose draft | Check the Docker collector status and confirm that supported containers were running when you scanned. |
+
+### When PowerShell works but Test & save fails
+
+Use the same exact destination, port, SSH account and private key. InfraDNA uses OpenSSH in batch mode and skips personal SSH configuration. With a selected file it sets IdentitiesOnly=yes, while an ordinary ssh -i session can also use other identities. If the key requires a passphrase, unlock it locally in your agent. A failed login with a selected file triggers a local ssh-keygen readability check only. It discards the public key and never retries the server automatically.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Runtime or connection failure |
+| `2` | Invalid arguments, missing IDs, existing output file or storage conflict |
+| `3` | SSH authentication or host key verification failed |
+| `4` | Incomplete discovery. Review the saved snapshot and its collector statuses. |
+
+A partial result can still be useful. Missing assets and relationships from incomplete collectors may be unknown. Do not interpret a gap in coverage as proof that a service disappeared.
+
+## Local API
 
 The server listens on 127.0.0.1. Reads are available to local processes. Use a trusted workstation and never proxy the dashboard publicly. Every write requires a matching Origin header and X-InfraDNA-Token from the private link. POSTs use application/json. Do not log the token. Errors contain code, message and request_id.
 
 | Endpoint under /api/v1 | Action |
 | --- | --- |
+| GET /session | Check local Linux availability and whether this dashboard was started read-only. |
 | GET /hosts, POST /hosts | List or register profiles with id, host, user and optional port. |
 | POST /key-selection, POST /connections | Choose a local key, then verify and save a host using an optional selection handle. The dashboard sends preview_unknown=true to request a first-use fingerprint. Confirm the trusted fingerprint in a second request. Automatic EC2 verification requires explicit auto_ec2=true. |
 | GET /snapshots, GET /snapshots/{id} | History and inventory. |
@@ -136,25 +231,59 @@ The server listens on 127.0.0.1. Reads are available to local processes. Use a t
 | POST /scans | Start a saved profile or local Linux scan. Example body `{"profile":"staging","collectors":["system","network"]}`. Docker requires both the collector and `"docker":true`. |
 | GET /scans/{id}, DELETE /scans/{id} | Poll or cancel a job. Canceled jobs do not write a new snapshot. Job history is in memory. |
 
-## Development and verification
+## Install from source
 
 ```sh
-python -m pip install ".[test]"
-npm ci --prefix dashboard
-npm run build --prefix dashboard
-ruff check src tests
-python -m pytest
-python -m build
-python -m pip check
+git clone https://github.com/iamvineetupadhyay/InfraDNA.git
+cd InfraDNA
 ```
 
-The dashboard build regenerates bundled assets and third-party notices. Install the rebuilt wheel before testing it. Run `python tests/browser.py` for a synthetic desktop and mobile walkthrough. It uses installed Chrome on Windows and Playwright Chromium elsewhere. On Linux install the test browser with `cd dashboard && npx playwright install --with-deps chromium`. Use a fresh shell at the project root for tests.
+Create a virtual environment in the checkout and install the project. The test extras are needed for the synthetic demo. For normal use, install `.` instead of `".[test]"`.
 
-The optional private regression test uses the original 269-asset case. Set `INFRADNA_REGRESSION_FILE` to its local JSON file, or set `INFRADNA_REGRESSION_ID` to read just that snapshot from the local archive in read-only mode. Optionally set `INFRADNA_CHECK_COMPOSE=1` to validate the draft with Docker Compose. Run `python -m pytest tests/test_recovery.py --tb=no` to keep private values out of failure reports. The test uses an in-memory database. Keep real inventories outside the project.
+**PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install ".[test]"
+```
+
+**Linux or macOS**
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install ".[test]"
+```
+
+You can now start the dashboard or [try the demo](#try-the-demo-without-a-server).
+
+## Development and verification
+
+Use the activated environment from the source installation. For frontend development install Node.js 22 and npm. Run these commands at the repository root with an empty `dist` directory.
+
+```sh
+npm ci --prefix dashboard
+npm run build --prefix dashboard
+ruff check src tests scripts
+python -m pytest
+python -m pip check
+python -m build
+python scripts/check_release.py
+```
+
+The release check compares the source archive and wheel against tracked files, checks for accidentally tracked ignored paths, and looks for recognizable credential and snapshot patterns. Review the staged diff and any screenshots manually too.
+
+The dashboard build regenerates bundled assets and third-party notices. Install the rebuilt wheel before testing it. Run `python tests/browser.py` for a synthetic desktop and mobile walkthrough. The test stores screenshots in the ignored `.demo/` directory. Review them before copying any into `docs/`. It uses installed Chrome on Windows and Playwright Chromium elsewhere. On Linux install the test browser with `cd dashboard && npx playwright install --with-deps chromium`. Use a fresh shell at the project root for tests.
+
+An optional regression test reads a private snapshot in memory. Set `INFRADNA_REGRESSION_FILE` to a file outside the repository or `INFRADNA_REGRESSION_ID` to a snapshot in your local database. Run `python -m pytest tests/test_recovery.py --tb=no` privately. Do not use a real snapshot in CI or attach it to an issue.
 
 For a disposable, explicitly authorized Docker test daemon, build `docker build -t infradna-lab:local tests/ubuntu`. Set INFRADNA_TEST_CONTEXT to that daemon's Docker context and run `python tests/live_lab.py --authorized-test-daemon`. The fixture uses a temporary key pair, checks changed and unknown host-key rejection, validates Ubuntu 24.04 local and SSH collection, exercises the protected API, checks scoped Docker queries, verifies a proxy match to a loopback listener, checks a restart policy change, validates Compose without deployment and confirms that the stopped test container is excluded from recovery. It removes the test container, anonymous volume and network. The image remains available for reruns. No Docker socket is mounted inside the lab.
 
-Uninstall with `python -m pip uninstall infradna`. Stored snapshots, demo data, profiles and exports remain under your control.
+## Feedback and security
+
+[Report a bug](https://github.com/iamvineetupadhyay/InfraDNA/issues/new?template=bug_report.md) · [Suggest a feature](https://github.com/iamvineetupadhyay/InfraDNA/issues/new?template=feature_request.md)
+
+Tell us what you expected, what happened and which version you used. Use fictional hostnames and sanitized examples. Keep credentials, private session links, inventories and real server screenshots out of public issues. For security concerns follow the [private reporting instructions](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/SECURITY.md).
 
 ## License
 

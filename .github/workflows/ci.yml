@@ -19,8 +19,9 @@ jobs:
       - run: npm ci && npm run build && npm audit --audit-level=moderate
         working-directory: dashboard
       - run: pip install build pytest ruff httpx
-      - run: python -m build && pip install dist/*.whl && pip check
-      - run: ruff check src tests && pytest && infradna --help
+      - run: python -m build && python scripts/check_release.py
+      - run: pip install dist/*.whl && pip check
+      - run: ruff check src tests scripts && pytest && infradna --help
       - name: Verify local inventory and handle restricted socket information
         run: |
           infradna scan --local --json > "$RUNNER_TEMP/local.json" || test "$?" = 4

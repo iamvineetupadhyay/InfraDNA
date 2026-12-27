@@ -11,7 +11,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 const btn = (name) => page.getByRole("button", { name, exact: true });
 const click = async (name) => btn(name).click();
 const shot = async (name) =>
-  page.screenshot({ path: "docs/" + name + ".png", fullPage: true });
+  page.screenshot({ path: ".demo/" + name + ".png", fullPage: true });
 try {
   await page.goto(process.env.LAB_URL + "#session=" + process.env.LAB_TOKEN);
   await page.getByRole("heading", { name: "Collector results" }).waitFor();

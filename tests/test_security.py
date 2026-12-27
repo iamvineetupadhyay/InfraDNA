@@ -364,6 +364,15 @@ def test_transport_limits(monkeypatch, timeout):
     assert killed.is_set()
 
 
+@pytest.mark.parametrize(
+    "args", [["--local"], ["--profile", "demo", "--collectors", "services"]]
+)
+def test_cli_owner_check_requires_remote_network(args):
+    result = CliRunner().invoke(app, ["scan", *args, "--privileged-owners"])
+    assert result.exit_code == 2
+    assert "requires an SSH profile" in result.output
+
+
 def test_parallel_cli(monkeypatch):
     from infradna import cli
 

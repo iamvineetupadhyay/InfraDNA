@@ -40,8 +40,8 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           assert tag == version, f"Tag {tag!r} != pyproject version {version!r}"
           '
-      - run: python -m build && twine check dist/*
-      - run: pip install dist/*.whl && pip check && ruff check src tests && pytest && infradna --help
+      - run: python -m build && python scripts/check_release.py && twine check dist/*
+      - run: pip install dist/*.whl && pip check && ruff check src tests scripts && pytest && infradna --help
       - uses: actions/upload-artifact@v4
         with:
           name: dist

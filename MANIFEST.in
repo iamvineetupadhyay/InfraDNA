@@ -1,5 +1,11 @@
-include README.md LICENSE THIRD_PARTY_NOTICES.md
-include dashboard/*.js dashboard/*.jsx dashboard/*.mjs dashboard/*.css dashboard/package*.json
-recursive-include tests *.py
+include README.md LICENSE THIRD_PARTY_NOTICES.md SECURITY.md
+include dashboard/Hosts.jsx dashboard/Map.jsx dashboard/app.jsx dashboard/client.js
+include dashboard/build.mjs dashboard/test.mjs dashboard/tour.mjs dashboard/style.css
+include dashboard/package.json dashboard/package-lock.json
+include tests/demo.py tests/browser.py tests/live_lab.py
+include tests/test_*.py
 include tests/ubuntu/Dockerfile tests/ubuntu/default tests/ubuntu/start.sh tests/ubuntu/.dockerignore
-include docs/*.png docs/demo.webm
+include docs/changes.png docs/map.png docs/overview.png docs/demo.webm
+prune .private
+prune video
+global-exclude .env .env.* *.pem *.key *.ppk *.p12 *.pfx *.db *.db-* *.sqlite* *.draft.yml *.draft.yaml

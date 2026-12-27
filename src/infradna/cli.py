@@ -11,8 +11,12 @@ from .output import render
 from .scan import COLLECTORS, DEFAULTS, AuthenticationError, collect
 from .store import Profile, compare, database, get, history, profiles, register, save
 
-app = typer.Typer(pretty_exceptions_enable=False)
-hosts = typer.Typer()
+app = typer.Typer(
+    pretty_exceptions_enable=False,
+    no_args_is_help=True,
+    help="Inventory Linux servers, compare snapshots and prepare recovery drafts.",
+)
+hosts = typer.Typer(help="Manage SSH profiles on this computer.")
 app.add_typer(hosts, name="host")
 
 
@@ -24,6 +28,7 @@ def add(
     key: Path | None = None,
     port: int = 22,
 ):
+    """Register an SSH profile. Verify the server in known_hosts before scanning."""
     if name == "local" or (key and not key.is_file()):
         raise ValueError
     p = Profile(
@@ -39,6 +44,7 @@ def add(
 
 @hosts.command("list")
 def listing():
+    """List saved SSH profiles without private key paths."""
     for p in profiles().values():
         typer.echo(f"{p.id}  {p.user}@{p.host}:{p.port}")
 
@@ -52,20 +58,24 @@ def scan(
     privileged_owners: bool = typer.Option(
         False,
         "--privileged-owners",
-        help="For this scan only, allow sudo -n /usr/bin/ss -H -lntup when process names are missing.",
+        help="For this SSH scan only, allow sudo -n /usr/bin/ss -H -lntup when process names are missing.",
     ),
     timeout: int = typer.Option(10, min=1, max=300),
     total: int = typer.Option(60, min=1, max=3600),
     parallel: int = typer.Option(1, min=1, max=4),
     json_output: bool = typer.Option(False, "--json"),
 ):
+    """Capture a local Linux or remote SSH inventory. Docker access is opt-in."""
     selected = set(collectors.split(","))
     if docker:
         selected.add("docker")
+    if privileged_owners and (local or "network" not in selected):
+        raise typer.BadParameter(
+            "--privileged-owners requires an SSH profile and the network collector."
+        )
     if (
         local == bool(profile)
         or selected - set(COLLECTORS)
-        or (privileged_owners and "network" not in selected)
         or len(profile or []) != len(set(profile or []))
     ):
         raise typer.BadParameter(
@@ -118,11 +128,13 @@ def scan(
 
 @app.command()
 def snapshots(profile: str | None = None):
+    """List saved snapshots newest first, optionally filtered by profile."""
     typer.echo(json.dumps(history(profile), indent=2))
 
 
 @app.command()
 def delete(id: str):
+    """Permanently remove one snapshot from local storage."""
     with database() as db:
         if not db.execute("DELETE FROM snapshots WHERE id=?", (id,)).rowcount:
             raise KeyError
@@ -130,11 +142,13 @@ def delete(id: str):
 
 @app.command()
 def diff(before: str, after: str):
+    """Compare two snapshots of the same host, older ID first."""
     typer.echo(json.dumps(compare(get(before), get(after)), indent=2))
 
 
 @app.command()
 def export(id: str, output: Path = typer.Option(), format: str = "json"):
+    """Write json, markdown, mermaid, mermaid-full or compose to a new file."""
     text = render(get(id), format)
     with open(
         output, "x", encoding="utf8", opener=lambda p, f: os.open(p, f, 0o600)
@@ -145,11 +159,13 @@ def export(id: str, output: Path = typer.Option(), format: str = "json"):
 
 @app.command()
 def visualize(id: str, output: Path = typer.Option()):
+    """Save the application map as a Mermaid diagram."""
     export(id, output, "mermaid")
 
 
 @app.command()
 def reconstruct(id: str, output: Path = typer.Option(), format: str = "compose"):
+    """Prepare a Docker Compose draft for manual review without deploying it."""
     if format != "compose":
         raise ValueError
     export(id, output, format)
@@ -161,6 +177,7 @@ def dashboard(
     parallel: int = typer.Option(1, min=1, max=4),
     read_only: bool = False,
 ):
+    """Start the dashboard on the loopback interface of this computer."""
     import uvicorn
 
     from .api import api
