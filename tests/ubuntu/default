@@ -1,0 +1,9 @@
+upstream backend {
+    server 127.0.0.1:8000;
+}
+server {
+    server_name demo.example.test;
+    location /api {
+        proxy_pass http://backend/private?token=DO_NOT_SAVE;
+    }
+}

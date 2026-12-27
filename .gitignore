@@ -1,0 +1,15 @@
+.venv/
+*.egg-info/
+__pycache__/
+dist/
+build/
+*.db
+.ruff_cache/
+.pytest_cache/
+node_modules/
+.demo/
+.impeccable/
+.env
+*.pem
+*.key
+*.db-*

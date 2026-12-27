@@ -1,0 +1,5 @@
+include README.md LICENSE THIRD_PARTY_NOTICES.md
+include dashboard/*.js dashboard/*.jsx dashboard/*.mjs dashboard/*.css dashboard/package*.json
+recursive-include tests *.py
+include tests/ubuntu/Dockerfile tests/ubuntu/default tests/ubuntu/start.sh tests/ubuntu/.dockerignore
+include docs/*.png docs/demo.webm

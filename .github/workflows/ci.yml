@@ -1,0 +1,38 @@
+name: verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build && npm audit --audit-level=moderate
+        working-directory: dashboard
+      - run: pip install build pytest ruff httpx
+      - run: python -m build && pip install dist/*.whl && pip check
+      - run: ruff check src tests && pytest && infradna --help
+      - name: Verify local inventory and handle restricted socket information
+        run: |
+          infradna scan --local --json > "$RUNNER_TEMP/local.json" || test "$?" = 4
+          python -c 'import json,sys; s=json.load(open(sys.argv[1])); assert {"host","interface","resources","service"} <= {a["type"] for a in s["assets"].values()}' "$RUNNER_TEMP/local.json"
+      - if: matrix.os == 'ubuntu-24.04'
+        run: cd dashboard && npx playwright install --with-deps chromium
+      - if: matrix.os == 'ubuntu-24.04'
+        run: python tests/browser.py
+      - name: Disposable SSH and Docker lab on hosted runner
+        if: matrix.os == 'ubuntu-24.04'
+        env:
+          INFRADNA_TEST_CONTEXT: default
+        run: |
+          docker build -t infradna-lab:local tests/ubuntu
+          python tests/live_lab.py --authorized-test-daemon
