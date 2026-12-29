@@ -283,6 +283,17 @@ export function Hosts({ hosts, list, editable, session, refresh, open, scan }) {
   }
   return (
     <section>
+      {editable ? (
+        <ConnectionForm
+          key={editing?.id || "new"}
+          profile={editing}
+          cancel={() => edit(null)}
+          saved={saved}
+        />
+      ) : (
+        <p>This session can only view existing profiles.</p>
+      )}
+      <hr />
       <h2>Connected profiles</h2>
       {notice && (
         <p role="status">
@@ -332,20 +343,6 @@ export function Hosts({ hosts, list, editable, session, refresh, open, scan }) {
           </article>
         );
       })}
-      <hr />
-      {editable ? (
-        <ConnectionForm
-          key={editing?.id || "new"}
-          profile={editing}
-          cancel={() => edit(null)}
-          saved={saved}
-        />
-      ) : (
-        <p>
-          Use the private dashboard link to add or edit a profile when no scan
-          is open.
-        </p>
-      )}
     </section>
   );
 }

@@ -183,7 +183,9 @@ def replace_credentials(old, new):
         )
 
 
-def save(s):
+def save(s, *, scheduled=False):
+    from .activity import record
+
     s = Snapshot.model_validate(s)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -195,6 +197,7 @@ def save(s):
             "INSERT INTO snapshots VALUES(?,?,?)",
             (s.snapshot_id, s.host_id, s.model_dump_json()),
         )
+        record(db, s, scheduled)
 
 
 def get(id):

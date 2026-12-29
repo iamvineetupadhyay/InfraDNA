@@ -220,6 +220,7 @@ def exercise(tmp, cid):
             "Origin": "http://127.0.0.1:9090",
             "X-InfraDNA-Token": api.state.token,
         }
+        c.headers.update(headers)
         start = c.post(
             "/api/v1/scans",
             json={"profile": "lab", "collectors": ["system", "resources", "nginx"]},
@@ -246,7 +247,26 @@ def exercise(tmp, cid):
             ).status_code
             == 200
         )
-    print("API job, SSH, snapshot persistence, comparison and downloads passed.")
+        # Exercise the real scheduler against the disposable SSH fixture only.
+        plan = c.post(
+            "/api/v1/schedules",
+            json={
+                "profile": "lab",
+                "minutes": 60,
+                "first_run": int(time.time()) + 3,
+                "collectors": ["system", "resources", "nginx"],
+            },
+        )
+        assert plan.status_code == 200
+        for _ in range(120):
+            latest = c.get("/api/v1/fleet").json()["latest"]["lab"]
+            if latest["scheduled"]:
+                break
+            time.sleep(0.5)
+        assert latest["scheduled"] and latest["snapshot"]
+        assert latest["baseline"] == result["snapshot_id"]
+        assert c.post("/api/v1/schedules/lab/remove", json={}).status_code == 200
+    print("API, SSH, scheduled snapshots, comparison and downloads passed.")
     wheel = max(Path("dist").glob("*.whl"), key=lambda f: f.stat().st_mtime_ns)
     docker("cp", wheel, cid + ":/tmp/" + wheel.name)
     docker(

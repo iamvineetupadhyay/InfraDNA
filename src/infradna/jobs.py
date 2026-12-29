@@ -1,5 +1,6 @@
 """Single-process queue. Each worker owns one target and only executes collectors."""
 
+import sqlite3
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -7,6 +8,7 @@ from copy import deepcopy
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .activity import failure
 from .scan import COLLECTORS, DEFAULTS, collect
 from .store import save
 from .transport import AuthenticationError, Cancelled
@@ -50,12 +52,19 @@ class Queue:
         self.events = {}
         self.pending = {}
 
-    def start(self, request, profile):
+    def check_capacity(self, profile):
+        if len(self.events) >= 8 or any(
+            self.jobs[j]["profile"] == profile for j in self.events
+        ):
+            raise Busy
+
+    def active(self):
         with self.lock:
-            if len(self.events) >= 8 or any(
-                self.jobs[j]["profile"] == request.profile for j in self.events
-            ):
-                raise Busy
+            return [deepcopy(self.jobs[k]) for k in self.events]
+
+    def start(self, request, profile, *, scheduled=False):
+        with self.lock:
+            self.check_capacity(request.profile)
             if len(self.jobs) >= 100:
                 del self.jobs[next(j for j in self.jobs if j not in self.events)]
             key = uuid.uuid4().hex
@@ -63,6 +72,7 @@ class Queue:
             self.jobs[key] = dict(
                 id=key,
                 profile=request.profile,
+                scheduled=scheduled,
                 status="queued",
                 collectors={c: "waiting" for c in request.collectors},
                 warnings=[],
@@ -125,7 +135,7 @@ class Queue:
                         ],
                     )
                 else:
-                    save(s)
+                    save(s, scheduled=job["scheduled"])
                     result = dict(
                         status="completed"
                         if all(v == "success" for v in s.collector_status.values())
@@ -133,6 +143,8 @@ class Queue:
                         snapshot_id=s.snapshot_id,
                         warnings=[f.summary for f in s.findings],
                     )
+                if result["status"] == "failed":
+                    self.record_failure(job)
                 job.update(result)
                 del self.events[key]
                 return
@@ -143,7 +155,17 @@ class Queue:
         except Exception:
             reason = "Scan could not finish. Check prerequisites, storage and snapshot limit."
         with self.lock:
+            if not cancel.is_set():
+                self.record_failure(job)
             job.update(
                 status="cancelled" if cancel.is_set() else "failed", warnings=[reason]
             )
             del self.events[key]
+
+    @staticmethod
+    def record_failure(job):
+        try:
+            failure(job["profile"], job["scheduled"])
+        except (sqlite3.Error, ValueError, OSError):
+            # Still release the queue slot if the archive itself is unavailable.
+            pass

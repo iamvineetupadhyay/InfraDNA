@@ -6,7 +6,7 @@ build-backend="setuptools.build_meta"
 name="infradna"
 license="Apache-2.0"
 license-files=["LICENSE","THIRD_PARTY_NOTICES.md"]
-version="0.1.5"
+version="0.2.0"
 description="Local-first Linux infrastructure inventory, history and recovery drafts"
 readme="README.md"
 authors=[{name="Vineet Kumar Upadhyay"}]
@@ -19,12 +19,14 @@ classifiers=[
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: System :: Systems Administration",
     "Topic :: System :: Networking",
 ]
-requires-python=">=3.12"
+requires-python=">=3.10"
 dependencies=["paramiko>=4,<6","typer>=0.16","pydantic>=2.7","pyyaml>=6","fastapi>=0.115","uvicorn>=0.30"]
 
 [project.urls]

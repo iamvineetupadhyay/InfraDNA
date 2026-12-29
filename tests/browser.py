@@ -12,7 +12,8 @@ from test_inventory import sample
 
 from infradna import connect, jobs
 from infradna.api import api
-from infradna.store import Asset, Edge, save
+from infradna.scheduler import Schedule, configure
+from infradna.store import Asset, Edge, Profile, register, save
 from infradna.transport import Cancelled
 
 
@@ -53,6 +54,15 @@ if __name__ == "__main__":
         fake = Path(home) / "fixture.pem"
         fake.touch()
         connect.choose_path = lambda: str(fake)
+        for host in ("web-east", "worker-01", "cache-01"):
+            register(Profile(id=host, host=host + ".example.org", user="ops"))
+            if host != "cache-01":
+                snapshot = sample()
+                snapshot.host_id = host
+                relabel(snapshot)
+                save(snapshot)
+        configure(Schedule(profile="web-east", minutes=60))
+        configure(Schedule(profile="worker-01", minutes=1440))
         for v, port in [("v1", 8080), ("v2", 8081)]:
             s = sample(v, port, proxy=True)
             for name in ("retired-web", "old-api"):

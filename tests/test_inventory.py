@@ -97,6 +97,8 @@ def test_api():
         assert c.get("/").status_code == 200
         assert c.get("/app.js").status_code == 200
         path = "/api/v1/snapshots/" + s.snapshot_id
+        assert c.get(path).status_code == 403
+        c.headers.update({"X-InfraDNA-Token": api.state.token})
         assert c.get(path).json()["assets"]
         assert c.get(path + "/graph").json()["edges"]
         assert c.get(path + "/export").json()["host_id"] == "local"

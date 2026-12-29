@@ -10,7 +10,11 @@ Never attach SSH keys, passphrases, dashboard session links, cloud credentials, 
 
 ## Keeping local data private
 
-Run the dashboard on a trusted workstation. Other processes on that computer can read the loopback API. Keep the dashboard off public networks and shared proxies.
+Run the dashboard on a trusted workstation. The loopback API requires a private session token for reads, downloads and writes. Keep the session link and the terminal that displays it private. Stop the server to invalidate the link. Keep the dashboard off public networks and shared proxies.
+
+Automatic scans are opt-in per server. Use a least-privileged SSH account. Scheduled scans cannot request the one-time elevated socket check. Only grant recurring Docker access if the host owner permits it. Pause schedules and stop any separate runner before withdrawing access. Use a maintained Python build for sensitive environments.
+
+Desktop alerts omit infrastructure details. Feedback stays in the tab until you copy it yourself. Avoid copying sensitive content, particularly on machines with shared clipboard history or cloud sync.
 
 Keep keys and inventories outside the checkout. Use a private directory for `INFRADNA_HOME` and restrict access to exported reports. Review even redacted content before sharing. Use synthetic examples in tests, screenshots and issue reports.
 

@@ -1,17 +1,17 @@
-# InfraDNA
+# InfraDNA 0.2.0
 
-**See what's running on a Linux server and spot what changed.** InfraDNA takes read-only inventory snapshots over SSH or locally on Linux. Open the dashboard to follow an Nginx route, find the process behind a listening port, or compare two deployments.
+**See what's running on a Linux server and spot what changed.** InfraDNA takes read-only inventory snapshots over SSH or locally on Linux. Review multiple servers, schedule automatic snapshots and investigate changes from a private dashboard. Open the dashboard to follow an Nginx route, find the process behind a listening port, or compare two deployments.
 
-[Install](#install-and-start) · [Connect a host](#connect-a-linux-server) · [Try the demo](#try-the-demo-without-a-server) · [CLI commands](#cli-guide) · [Exports](#compare-and-export) · [Troubleshooting](#troubleshooting) · [Feedback](#feedback-and-security)
+[Install](#install-and-start) · [Connect a host](#connect-a-linux-server) · [Schedules and alerts](#schedules-and-alerts) · [Try the demo](#try-the-demo-without-a-server) · [CLI commands](#cli-guide) · [Exports](#compare-and-export) · [Troubleshooting](#troubleshooting) · [Feedback](#feedback-and-security)
 
-Already using a Python 3.12+ virtual environment? Start here.
+This guide covers the 0.2.0 source tree. Use a Python 3.10+ virtual environment and run these commands from a [source checkout](#install-from-source). For the last published release, use `python -m pip install infradna`. The version on [PyPI](https://pypi.org/project/infradna/) may be older and may require a newer Python.
 
 ```sh
-python -m pip install infradna
+python -m pip install .
 infradna dashboard
 ```
 
-Open the private link printed in your terminal. To explore without a server, [watch the demo](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/demo.webm) or preview the [overview](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/overview.png), [infrastructure map](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/map.png) and [snapshot comparison](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/changes.png).
+Open the private link printed in your terminal. Preview the [server list](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/servers.png), [schedules](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/schedules.png) and [change alerts](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/alerts.png) using fictional data. The [earlier demo](https://github.com/iamvineetupadhyay/InfraDNA/blob/main/docs/demo.webm) shows the inventory and map workflow.
 
 | Question | Where to look |
 | --- | --- |
@@ -24,17 +24,24 @@ No remote agent, telemetry or cloud account is required. Snapshots stay on the c
 
 ## Install and start
 
-Use **Python 3.12 or newer** on Windows, macOS or Linux. For remote scans, install the OpenSSH client (`ssh` and `ssh-keygen`) on this computer. Local scans require Linux. The [PyPI package](https://pypi.org/project/infradna/) includes the dashboard, so you can skip Node.js unless you're editing the frontend.
+The controller runs on **Python 3.10 or newer** on Windows, macOS or Linux. Prefer a security-maintained Python release. Python 3.10 is included for compatibility and has [reached upstream end of life](https://devguide.python.org/versions/). Use a vendor-maintained build or an isolated supported interpreter for sensitive work. For remote scans, install the OpenSSH client (`ssh` and `ssh-keygen`) on this computer. Local scans require Linux. The [PyPI package](https://pypi.org/project/infradna/) includes the dashboard, so you can skip Node.js unless you're editing the frontend.
+
+Clone the repository once. Both platform-specific examples below assume you are in the folder containing `pyproject.toml`. When upgrading, stop the previous process and back up the private inventory directory first. Existing profiles and snapshots are reused. Schedules start empty.
+
+```sh
+git clone https://github.com/iamvineetupadhyay/InfraDNA.git
+cd InfraDNA
+```
 
 ### Windows PowerShell
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install infradna
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
 .\.venv\Scripts\infradna.exe dashboard
 ```
 
-If you use another supported Python version, change `-3.12` accordingly. These commands work without activating a PowerShell script. For the shorter commands below, activate the environment with `.\.venv\Scripts\Activate.ps1` or replace `infradna` with `.\.venv\Scripts\infradna.exe`.
+To choose a specific installed interpreter, replace `py -3` with e.g. `py -3.11`. These commands work without activating a PowerShell script. For the shorter commands below, activate the environment with `.\.venv\Scripts\Activate.ps1` or replace `infradna` with `.\.venv\Scripts\infradna.exe`.
 
 ### Linux or macOS
 
@@ -42,7 +49,7 @@ If you use another supported Python version, change `-3.12` accordingly. These c
 python3 --version
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install infradna
+python -m pip install .
 infradna dashboard
 ```
 
@@ -50,13 +57,13 @@ infradna dashboard
 
 Open the **private session link printed in the terminal**. Keep the terminal running. The browser removes the session token from the address bar and keeps it in that tab. Never share the link, including in a screenshot.
 
-The default address is `http://127.0.0.1:9090/`. In a fresh tab without a token you can view history but cannot add hosts or start scans. Use `Ctrl+C` to stop the dashboard. After restarting, open the new link.
+The default address is `http://127.0.0.1:9090/`. The address alone only opens a locked screen. Starting with 0.2.0, all inventory reads and downloads require the private link, including in read-only mode. Use `Ctrl+C` to stop the dashboard. After restarting, open the new link.
 
 ```sh
 infradna dashboard --port 9091
 ```
 
-To disable writes for the entire session, start with `infradna dashboard --read-only`. Use a trusted computer. Other local processes can read the API. Keep the dashboard on loopback and off public proxies.
+To disable writes and scheduling in this dashboard process, start with `infradna dashboard --read-only`. This does not stop a separate scheduler. Use a trusted computer. Keep the dashboard on loopback and off public proxies.
 
 ## Connect a Linux server
 
@@ -70,6 +77,53 @@ Only scan systems you administer or have permission to inspect. For a first conn
 6. Open **Overview** and review collector status before interpreting the map. Run another scan of the same profile to use **Changes**.
 
 A trusted OpenSSH `known_hosts` entry or a previously verified host key works automatically. AWS CLI setup is optional. To use **Verify new EC2 hosts automatically with AWS CLI**, configure the correct AWS account and region with `ec2:DescribeInstances` and `ec2:GetConsoleOutput` access. Manual verification remains available without AWS credentials.
+
+## Schedules and alerts
+
+### Manage multiple servers
+
+**Servers** shows each profile's latest scan status, material changes and next scheduled run. Use search or the status filter, then open a server name to see its inventory. A scan status describes the last collection, not current uptime. Archived snapshots can be viewed even if no matching SSH profile is configured.
+
+Select up to eight available servers and choose **Scan selected** to queue the default collectors. This action excludes Docker and sudo. For other permissions choose **Scan** on a single server. `infradna dashboard --parallel 2` allows two concurrent jobs. The limit is four workers and eight queued or running jobs per process.
+
+### Schedule automatic snapshots
+
+1. In **Schedules**, choose **Set schedule** for a registered server or local Linux target.
+2. Choose hourly, daily, weekly, or a custom interval of 5 to 43,200 minutes. The optional first run uses your browser's local time. Daily and weekly mean fixed intervals of 24 hours and 7 days, so the displayed local hour may shift with daylight saving time.
+3. Select collectors. Docker requires explicit permission for recurring use. The one-time elevated socket check is unavailable to the scheduler.
+4. Choose **Enable schedule**. Use **Edit schedule**, **Pause**, **Resume** or **Remove** to manage future runs. Removing a schedule preserves its snapshots. Cancel active jobs separately on **Servers**.
+
+Schedules are stored in the local database. Keep the dashboard process running even if you close its tab, or use the separate foreground runner below on the same computer and with the same `INFRADNA_HOME`. No startup service or operating system task is installed. Without a running process, scans wait. On restart, the scheduler collects one overdue run per enabled profile and skips the rest of the backlog. Automatic scans use the saved SSH profile, so verify host identity and key availability before scheduling.
+
+```sh
+infradna schedule set staging --minutes 60 --collectors system,resources,network,services,nginx
+infradna schedule list
+infradna scheduler --parallel 2
+```
+
+The last command runs until you press Ctrl+C. To manage schedules from another terminal, use the same virtual environment.
+
+```sh
+infradna schedule pause staging
+infradna schedule resume staging
+infradna schedule remove staging
+```
+
+### Review local alerts
+
+Open **Alerts** to filter by server or unread status. Choose **Review changes** to compare the exact snapshots behind an alert. The first scan for a collector set establishes a baseline. Later scans compare against the latest snapshot for the same host and collector set. Existing 0.1.5 snapshots can be baselines. The upgrade does not generate notifications for old history.
+
+The inbox stores change counts, snapshot references, coverage changes and failed runs. Counts include changed fields and relationships. Unknown coverage alone does not imply a removal. Repeated identical coverage gaps and consecutive unread failures are grouped. Mark individual alerts or the inbox as read.
+
+**Enable notifications** asks for browser permission. Notifications are optional, generic and limited to the current tab while the dashboard is reachable. They contain no server names, addresses, counts or secrets. Use **Turn off** to stop them. The local inbox works without browser permissions.
+
+```sh
+infradna alerts
+infradna alerts --unread
+infradna alerts --read 3
+```
+
+Replace `3` with an alert's `seq` value. Schedule and alert timestamps in CLI JSON are Unix seconds. If writes stop, check the [snapshot limit](#storage-and-cleanup).
 
 ## Try the demo without a server
 
@@ -90,7 +144,7 @@ python tests/demo.py
 INFRADNA_HOME="$PWD/.demo" infradna dashboard --read-only --port 9091
 ```
 
-Open `http://127.0.0.1:9091/` and choose **Changes**. You should see the example web image change from `v1` to `v2` and its published port from `8080` to `8081`. Close the demo terminal when done so subsequent commands use your regular inventory.
+Open the terminal's private link, select **demo** under **Servers**, then choose **Changes**. You should see the example web image change from `v1` to `v2` and its published port from `8080` to `8081`. Close the demo terminal when done so subsequent commands use your regular inventory.
 
 ## CLI guide
 
@@ -217,11 +271,15 @@ A partial result can still be useful. Missing assets and relationships from inco
 
 ## Local API
 
-The server listens on 127.0.0.1. Reads are available to local processes. Use a trusted workstation and never proxy the dashboard publicly. Every write requires a matching Origin header and X-InfraDNA-Token from the private link. POSTs use application/json. Do not log the token. Errors contain code, message and request_id.
+The server listens on 127.0.0.1. All API calls, including GET and downloads, require the `X-InfraDNA-Token` header from the current private session link. Writes also require the matching `Origin` header and a writable session. Use a trusted workstation and never proxy the dashboard publicly. POSTs use application/json. Do not log the token. Errors contain code, message and request_id.
 
 | Endpoint under /api/v1 | Action |
 | --- | --- |
 | GET /session | Check local Linux availability and whether this dashboard was started read-only. |
+| GET /fleet | Latest activity by server, changes, scheduler state, active jobs and schedules. |
+| GET /schedules, POST /schedules | List or enable a schedule, e.g. `{"profile":"staging","minutes":60}`. Optional `first_run` is a future Unix timestamp. |
+| POST /schedules/{profile}/{action} | Use `pause`, `resume` or `remove` and an empty JSON object. |
+| GET /alerts, POST /alerts/{seq}/read | List alerts or mark one read. Append `?through=true` to acknowledge up to that sequence. |
 | GET /hosts, POST /hosts | List or register profiles with id, host, user and optional port. |
 | POST /key-selection, POST /connections | Choose a local key, then verify and save a host using an optional selection handle. The dashboard sends preview_unknown=true to request a first-use fingerprint. Confirm the trusted fingerprint in a second request. Automatic EC2 verification requires explicit auto_ec2=true. |
 | GET /snapshots, GET /snapshots/{id} | History and inventory. |
@@ -233,17 +291,12 @@ The server listens on 127.0.0.1. Reads are available to local processes. Use a t
 
 ## Install from source
 
-```sh
-git clone https://github.com/iamvineetupadhyay/InfraDNA.git
-cd InfraDNA
-```
-
-Create a virtual environment in the checkout and install the project. The test extras are needed for the synthetic demo. For normal use, install `.` instead of `".[test]"`.
+Use the checkout from [Install and start](#install-and-start). To develop or run the synthetic demo, include the test dependencies as shown below.
 
 **PowerShell**
 
 ```powershell
-py -3.12 -m venv .venv
+py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install ".[test]"
 ```
 
@@ -280,6 +333,8 @@ An optional regression test reads a private snapshot in memory. Set `INFRADNA_RE
 For a disposable, explicitly authorized Docker test daemon, build `docker build -t infradna-lab:local tests/ubuntu`. Set INFRADNA_TEST_CONTEXT to that daemon's Docker context and run `python tests/live_lab.py --authorized-test-daemon`. The fixture uses a temporary key pair, checks changed and unknown host-key rejection, validates Ubuntu 24.04 local and SSH collection, exercises the protected API, checks scoped Docker queries, verifies a proxy match to a loopback listener, checks a restart policy change, validates Compose without deployment and confirms that the stopped test container is excluded from recovery. It removes the test container, anonymous volume and network. The image remains available for reruns. No Docker socket is mounted inside the lab.
 
 ## Feedback and security
+
+Open **Feedback** to prepare a bug report, feature request or general feedback. Review the draft on your own device. **Copy draft** copies only your text to the system clipboard, which may sync if your OS allows it. **Open GitHub issue** opens a blank public form with the selected template. Paste and submit only after checking for sensitive details. The dashboard does not send the draft, collect diagnostics or save a copy. Navigating away discards the draft.
 
 [Report a bug](https://github.com/iamvineetupadhyay/InfraDNA/issues/new?template=bug_report.md) · [Suggest a feature](https://github.com/iamvineetupadhyay/InfraDNA/issues/new?template=feature_request.md)
 

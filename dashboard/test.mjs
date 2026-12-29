@@ -14,6 +14,32 @@ const shot = async (name) =>
   page.screenshot({ path: ".demo/" + name + ".png", fullPage: true });
 try {
   await page.goto(process.env.LAB_URL + "#session=" + process.env.LAB_TOKEN);
+  await page.evaluate(() => {
+    window.notices = [];
+    window.Notification = class {
+      static permission = "granted";
+      static requestPermission() {
+        return Promise.resolve("granted");
+      }
+      constructor(title, options) {
+        window.notices.push({ title, ...options });
+      }
+    };
+  });
+  await btn("demo").waitFor();
+  await shot("servers");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot("servers-mobile");
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 1360, height: 940 });
+  await page.getByLabel("Search servers").fill("worker");
+  assert.equal(await btn("demo").count(), 0);
+  await page.getByLabel("Search servers").clear();
+  await click("demo");
   await page.getByRole("heading", { name: "Collector results" }).waitFor();
   await page.getByText("1 running · 2 not running").waitFor();
   assert(!page.url().includes("#"));
@@ -56,6 +82,68 @@ try {
   const ready = page.waitForEvent("download");
   await page.getByRole("link", { name: "Compose draft" }).click();
   assert((await ready).suggestedFilename().endsWith(".draft.yml"));
+  await click("Servers");
+  await page
+    .locator(".server")
+    .filter({ hasText: "cache-01" })
+    .getByRole("button", { name: "Schedule", exact: true })
+    .click();
+  await page.getByLabel("Repeat").selectOption("custom");
+  await page.getByLabel(/Minutes/).fill("30");
+  assert(!(await page.getByLabel(/Allow Docker/).isChecked()));
+  await click("Enable schedule");
+  const scheduled = page.locator("article").filter({ hasText: "cache-01" });
+  await scheduled.getByText(/Every 30 min/).waitFor();
+  await scheduled.getByRole("button", { name: "Pause" }).click();
+  await scheduled.getByRole("button", { name: "Resume" }).click();
+  await scheduled.getByRole("button", { name: "Pause" }).waitFor();
+  await shot("schedules");
+  await scheduled.getByRole("button", { name: "Remove" }).click();
+  await click("Confirm removal");
+  await scheduled.getByText("No schedule").waitFor();
+  await click("Alerts");
+  await shot("alerts");
+  await click("Mark all read");
+  await btn("Mark all read").waitFor({ state: "detached" });
+  await click("Review changes");
+  await page
+    .getByText(/example\/web:v1/)
+    .first()
+    .waitFor();
+  await click("Alerts");
+  await click("Enable notifications");
+  await click("Servers");
+  await page.getByLabel("Select web-east").check();
+  await page.getByLabel("Select worker-01").check();
+  await click("Scan selected");
+  await page.getByText("2 scans submitted.").waitFor();
+  await page.waitForFunction(() => window.notices.length >= 2, undefined, {
+    timeout: 17000,
+  });
+  await page.waitForFunction(
+    () => document.querySelectorAll(".server .state.Complete").length >= 2,
+    undefined,
+    { timeout: 17000 },
+  );
+  const notices = await page.evaluate(() => JSON.stringify(window.notices));
+  assert(!notices.includes("worker-01") && !notices.includes("web-east"));
+  await click("Alerts");
+  await click("Turn off");
+  await click("Feedback");
+  await page.getByLabel("Title").fill("Add sorting");
+  await page.getByLabel("Details").fill("IP 192.0.2.1");
+  assert(await btn("Review draft").isDisabled());
+  await page
+    .getByLabel("Details")
+    .fill("Let me sort the list by the last scan.");
+  await click("Review draft");
+  const issue = await page
+    .getByRole("link", { name: "Open GitHub issue" })
+    .getAttribute("href");
+  assert.equal(
+    issue,
+    "https://github.com/iamvineetupadhyay/InfraDNA/issues/new?template=bug_report.md",
+  );
   await click("Hosts");
 
   await page.getByLabel("Host or IP address").fill("lab.invalid");
@@ -91,11 +179,15 @@ try {
   for (const name of [
     "Overview",
     "Infrastructure map",
-    "Hosts",
     "Inventory",
     "Snapshots",
     "Changes",
     "Exports",
+    "Hosts",
+    "Servers",
+    "Schedules",
+    "Alerts",
+    "Feedback",
   ]) {
     await click(name);
     await page.waitForTimeout(150);

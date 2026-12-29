@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import Topology, { Details, Filter } from "./Map";
 import { Hosts, Scan } from "./Hosts";
-import { request, stamp, writable, complete } from "./client";
+import { Servers, Alerts, Icon, useNotifications } from "./Fleet";
+import { Schedules, Feedback } from "./Settings";
+import { request, download, stamp, writable, complete } from "./client";
 import "./style.css";
 
 const status = (v) => <b className={v === "success" ? "" : "warn"}>{v}</b>;
@@ -264,12 +266,14 @@ function Inventory({ s }) {
     </section>
   );
 }
-function Changes({ s, list }) {
+function Changes({ s, list, baseline }) {
   const others = list.filter(
     (v) => v.host_id === s.host_id && v.snapshot_id !== s.snapshot_id,
   );
   const [base, B] = useState(
-      others.find((x) => x.captured_at_utc < s.captured_at_utc)?.snapshot_id ||
+      baseline ||
+        others.find((x) => x.captured_at_utc < s.captured_at_utc)
+          ?.snapshot_id ||
         "",
     ),
     [changes, C] = useState(),
@@ -344,231 +348,413 @@ function Changes({ s, list }) {
     </section>
   );
 }
+const detailPages = [
+  "Overview",
+  "Infrastructure map",
+  "Inventory",
+  "Snapshots",
+  "Changes",
+  "Exports",
+];
 function App() {
   const [list, L] = useState([]),
     [hosts, H] = useState([]),
     [session, M] = useState(),
     [id, I] = useState(""),
     [s, S] = useState(),
-    [page, P] = useState("Overview"),
+    [page, P] = useState("Servers"),
     [error, E] = useState(""),
-    [target, T] = useState("");
-  async function refresh(preferred) {
-    const [m, h, l] = await Promise.all(
-      ["session", "hosts", "snapshots"].map((p) => request(p)),
-    );
-    M(m);
-    H(h);
-    L(l);
-    I(preferred || id || l[0]?.snapshot_id || "");
+    [target, T] = useState(""),
+    [editing, edit] = useState(""),
+    [baseline, B] = useState(""),
+    [fleet, F] = useState({ alerts: [], latest: {}, schedules: [], jobs: [] });
+  const revision = useRef(null),
+    fetching = useRef(0);
+  async function refresh(force = true) {
+    const seq = ++fetching.current;
+    const state = await request("fleet");
+    const next = JSON.stringify([
+      state.revision,
+      Object.values(state.latest).map((x) => x.seq),
+    ]);
+    if (force || revision.current !== next) {
+      const [m, h, l] = await Promise.all(
+        ["session", "hosts", "snapshots"].map((p) => request(p)),
+      );
+      if (seq !== fetching.current) return;
+      M(m);
+      H(h);
+      L(l);
+      revision.current = next;
+      I((prev) =>
+        l.some((v) => v.snapshot_id === prev) ? prev : l[0]?.snapshot_id || "",
+      );
+    }
+    if (seq === fetching.current) F(state);
   }
   useEffect(() => {
-    refresh().catch((e) => E(e.message));
+    let timer,
+      live = true;
+    async function poll() {
+      try {
+        await refresh(false);
+        if (live) timer = setTimeout(poll, 5000);
+      } catch (e) {
+        if (live) {
+          M(null);
+          E(e.message);
+        }
+      }
+    }
+    poll();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, []);
+  useNotifications(session ? fleet.alerts[0] || { seq: 0, seen: true } : null);
+  const detail = detailPages.includes(page);
   useEffect(() => {
     let active = true;
     S(null);
-    if (id)
+    if (id && detail)
       request("snapshots/" + id)
         .then((v) => active && S(v))
         .catch((e) => active && E(e.message));
     return () => {
       active = false;
     };
-  }, [id]);
-  const editable = writable && !session?.read_only;
-  function open(key) {
-    I(key);
-    P("Overview");
-  }
-  async function done(key) {
+  }, [id, detail]);
+  const editable = !!session && writable && !session.read_only;
+  async function act(path, method = "POST") {
+    E("");
     try {
-      await refresh(key);
-      open(key);
-      T("");
+      if (path) await request(path, method, method === "POST" ? {} : undefined);
+      await refresh();
     } catch (e) {
       E(e.message);
     }
   }
+  function go(p) {
+    T("");
+    edit("");
+    P(p);
+    E("");
+    B("");
+    window.scrollTo(0, 0);
+  }
+  function open(key) {
+    I(key);
+    go("Overview");
+  }
+  function inspect(row) {
+    I(row.snapshot);
+    go(row.baseline ? "Changes" : "Overview");
+    B(row.baseline || "");
+  }
+  function scan(name) {
+    T(name);
+    E("");
+    window.scrollTo(0, 0);
+  }
+  async function done(key) {
+    try {
+      await refresh();
+      open(key);
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  function plan(name) {
+    go("Schedules");
+    edit(name);
+  }
   const selected = s && s.snapshot_id === id;
-  const canScan =
-    editable &&
-    selected &&
-    (hosts.some((h) => h.id === s.host_id) ||
-      (session.local && s.host_id === "local"));
+  const targets = session?.local ? [{ id: "local" }, ...hosts] : hosts;
+  const rows = Array.from(
+    new Set([
+      ...targets.map((r) => r.id),
+      ...list.map((r) => r.host_id),
+      ...fleet.schedules.map((r) => r.profile),
+    ]),
+    (name) => {
+      const profile = targets.find((r) => r.id === name);
+      const snapshot = list.find((r) => r.host_id === name);
+      const job = fleet.jobs.find((j) => j.profile === name);
+      const last = Object.hasOwn(fleet.latest, name)
+        ? fleet.latest[name]
+        : null;
+      const status = job
+        ? "In progress"
+        : last?.kind === "failed"
+          ? "Failed"
+          : !snapshot
+            ? "Not scanned"
+            : complete(snapshot)
+              ? "Complete"
+              : "Partial";
+      return {
+        id: name,
+        host: profile?.host,
+        canScan: !!profile,
+        plan: fleet.schedules.find((p) => p.profile === name),
+        job,
+        snapshot,
+        last,
+        status,
+      };
+    },
+  );
+  const current = selected && rows.find((r) => r.id === s.host_id);
+  const unseen = fleet.alerts.filter((r) => !r.seen).length;
+  if (!session)
+    return (
+      <main className="gate">
+        <section>
+          <Icon name="lock" size={30} />
+          <h1>InfraDNA</h1>
+          <p role={error ? "alert" : "status"}>
+            {error || "Opening local inventory…"}
+          </p>
+          {error && <button onClick={() => location.reload()}>Retry</button>}
+        </section>
+      </main>
+    );
   return (
-    <>
-      <header>
-        <svg
-          width="30"
-          height="30"
-          viewBox="0 0 30 30"
-          fill="none"
-          stroke="#8de6bd"
-          strokeWidth="3"
-          aria-hidden="true"
+    <div className="shell">
+      <header className="rail">
+        <button
+          className="brand"
+          onClick={() => go("Servers")}
+          aria-label="InfraDNA home"
         >
-          <path d="M4 3C4 15 26 15 26 27M26 3C26 15 4 15 4 27M6 7H24M6 23H24" />
-        </svg>
-        <strong>InfraDNA</strong>
-        <small>
-          Local inventory · {editable ? "Scan controls enabled" : "Read only"}
-        </small>
-      </header>
-      <main>
-        <div className="row">
-          <h1>{selected ? s.host_id : "Infrastructure"}</h1>
-          {id && (
-            <select
-              aria-label="Current snapshot"
-              value={id}
-              onChange={(e) => I(e.target.value)}
-            >
-              {list.map((v) => (
-                <option key={v.snapshot_id} value={v.snapshot_id}>
-                  {v.host_id} · {stamp(v)}
-                </option>
-              ))}
-            </select>
-          )}
-          {!target && editable && (
+          <svg
+            width="30"
+            height="30"
+            viewBox="0 0 30 30"
+            fill="none"
+            stroke="#8de6bd"
+            strokeWidth="3"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M4 3C4 15 26 15 26 27M26 3C26 15 4 15 4 27M6 7H24M6 23H24" />
+          </svg>
+          InfraDNA
+        </button>
+        <nav aria-label="Workspace">
+          {["Servers", "Hosts", "Schedules", "Alerts", "Feedback"].map((p) => (
             <button
-              className="primary"
-              onClick={() => (canScan ? T(s.host_id) : P("Hosts"))}
+              key={p}
+              aria-label={p}
+              aria-current={
+                page === p || (p === "Servers" && detail) ? "page" : undefined
+              }
+              onClick={() => go(p)}
             >
-              {canScan ? "New scan" : "Manage hosts"}
-            </button>
-          )}
-        </div>
-        <nav aria-label="Inventory pages">
-          {[
-            "Overview",
-            "Hosts",
-            "Infrastructure map",
-            "Inventory",
-            "Snapshots",
-            "Changes",
-            "Exports",
-          ].map((p) => (
-            <button aria-current={page === p} key={p} onClick={() => P(p)}>
+              <Icon name={p} />
               {p}
+              {p === "Alerts" && unseen > 0 && (
+                <span className="badge">{unseen}</span>
+              )}
             </button>
           ))}
         </nav>
+        <div className="localnote">
+          <Icon name="lock" size={16} />
+          <span>{editable ? "Local session" : "Read only"}</span>
+          <small>v0.2.0</small>
+        </div>
+      </header>
+      <main>
         {error && (
           <p role="alert">
-            {error} <button onClick={() => location.reload()}>Retry</button>
+            {error} <button onClick={() => act()}>Retry</button>
           </p>
         )}
-        {!session && !error && <p>Loading inventory…</p>}
-        {session && !editable && (page === "Hosts" || !id) && (
-          <p>
-            Read only. Open the private link printed by{" "}
-            <code>infradna dashboard</code> to add profiles and run scans.
+        {fleet.scheduler === "error" && (
+          <p role="alert">
+            Schedules are unavailable. Check local storage and permissions.
           </p>
         )}
-        {target && <Scan target={target} done={done} close={() => T("")} />}
-        {session && page === "Hosts" && (
-          <Hosts
-            hosts={hosts}
-            list={list}
-            editable={editable && !target}
-            session={session}
-            refresh={refresh}
-            open={open}
-            scan={T}
+        {!editable && (
+          <p className="notice">
+            Read-only session. Scans and schedule changes are disabled.
+          </p>
+        )}
+        {target ? (
+          <Scan
+            key={target}
+            target={target}
+            done={done}
+            close={() => {
+              T("");
+              act();
+            }}
           />
-        )}
-        {session && !id && page !== "Hosts" && (
-          <section>
-            <h2>Capture your first snapshot</h2>
-            <p>
-              Add an authorized server or scan from the terminal and refresh.
-            </p>
-            <button onClick={() => P("Hosts")}>Open hosts</button>
-            <pre>infradna scan --profile staging</pre>On Linux, use{" "}
-            <code>infradna scan --local</code>.
-          </section>
-        )}
-        {selected && page !== "Hosts" && (
-          <div key={id}>
-            {s.host_id === "demo" &&
-              s.assets["demo:host:host"]?.name === "staging" && (
-                <p className="notice">
-                  Synthetic demonstration · No live host connected
-                </p>
-              )}
-            {!complete(s) && (
-              <p className="warn">
-                Incomplete discovery · Check collector results in Overview.
-              </p>
+        ) : (
+          <>
+            {page === "Servers" && (
+              <Servers
+                {...{ rows, fleet, editable, open, scan, go, inspect, act }}
+                edit={plan}
+              />
             )}
-            {page === "Overview" && <Overview s={s} go={P} />}
-            {page === "Infrastructure map" && <Topology s={s} />}
-            {page === "Inventory" && <Inventory s={s} />}
-            {page === "Snapshots" && (
-              <section>
-                <h2>All snapshots</h2>
-                {list.map((v) => (
-                  <article key={v.snapshot_id}>
-                    <button onClick={() => open(v.snapshot_id)}>
-                      {v.host_id} · {stamp(v)}
-                    </button>{" "}
-                    {status(complete(v) ? "success" : "partial")}
-                    <p>
-                      <small>
-                        {Object.entries(v.collector_status)
-                          .map(([k, x]) => k + " · " + x)
-                          .join(" / ")}
-                      </small>
-                    </p>
-                    <code>{v.snapshot_id}</code>
-                  </article>
-                ))}
-              </section>
+            {page === "Alerts" && (
+              <Alerts {...{ fleet, rows, editable, inspect, act }} />
             )}
-            {page === "Changes" && <Changes s={s} list={list} />}
-            {page === "Exports" && (
-              <section>
-                <h2>Download snapshot</h2>
-                <Workloads s={s} />
-                {s.findings
-                  ?.filter((f) => f.category === "recovery")
-                  .map((f, i) => (
-                    <p key={i} className="warn">
-                      {f.summary}
-                    </p>
-                  ))}
-                <p>
-                  Compose includes running Docker containers only. Host services
-                  and Nginx routes require separate recovery.
-                </p>
-                <p>
-                  Files can reveal internal topology. Verify the Compose draft
-                  in isolation and supply secrets and volume data separately.
-                </p>
-                <div className="row">
-                  {Object.entries({
-                    json: "JSON",
-                    markdown: "Markdown",
-                    mermaid: "Application map",
-                    "mermaid-full": "Full Mermaid",
-                    compose: "Compose draft",
-                  }).map(([f, name]) => (
-                    <a
-                      key={f}
-                      href={"/api/v1/snapshots/" + id + "/export?format=" + f}
-                    >
-                      {name}
-                    </a>
-                  ))}
+            {page === "Schedules" && (
+              <Schedules
+                {...{ fleet, rows, editable, edit, editing, act, go, refresh }}
+              />
+            )}
+            {page === "Feedback" && <Feedback />}
+            {page === "Hosts" && (
+              <>
+                <div className="titlebar">
+                  <h1>Hosts</h1>
+                  <p>Manage SSH connections and start a scan.</p>
                 </div>
-              </section>
+                <Hosts
+                  {...{ hosts, list, editable, session, refresh, open, scan }}
+                />
+              </>
             )}
-          </div>
+            {detail && (
+              <>
+                <button className="textlink back" onClick={() => go("Servers")}>
+                  <Icon name="back" size={16} />
+                  All servers
+                </button>
+                <div className="row">
+                  <h1>{selected ? s.host_id : "Inventory"}</h1>
+                  {id && (
+                    <select
+                      aria-label="Current snapshot"
+                      value={id}
+                      onChange={(e) => open(e.target.value)}
+                    >
+                      {list.map((v) => (
+                        <option key={v.snapshot_id} value={v.snapshot_id}>
+                          {v.host_id} · {stamp(v)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {editable && current?.canScan && !current.job && (
+                    <button
+                      className="primary"
+                      onClick={() => scan(current.id)}
+                    >
+                      New scan
+                    </button>
+                  )}
+                </div>
+                <nav className="tabs" aria-label="Inventory pages">
+                  {detailPages.map((p) => (
+                    <button
+                      aria-current={page === p}
+                      key={p}
+                      onClick={() => P(p)}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </nav>
+                {!selected && (
+                  <p>{id ? "Opening snapshot…" : "No snapshot selected."}</p>
+                )}
+                {selected && (
+                  <div key={id}>
+                    {s.host_id === "demo" &&
+                      s.assets["demo:host:host"]?.name === "staging" && (
+                        <p className="notice">
+                          Synthetic demonstration · No live host connected
+                        </p>
+                      )}
+                    {!complete(s) && (
+                      <p className="warn">
+                        Incomplete discovery · Check collector results in
+                        Overview.
+                      </p>
+                    )}
+                    {page === "Overview" && <Overview s={s} go={P} />}
+                    {page === "Infrastructure map" && <Topology s={s} />}
+                    {page === "Inventory" && <Inventory s={s} />}
+                    {page === "Snapshots" && (
+                      <section>
+                        <h2>All snapshots</h2>
+                        {list.map((v) => (
+                          <article key={v.snapshot_id}>
+                            <button onClick={() => open(v.snapshot_id)}>
+                              {v.host_id} · {stamp(v)}
+                            </button>{" "}
+                            {status(complete(v) ? "success" : "partial")}
+                            <p>
+                              <small>
+                                {Object.entries(v.collector_status)
+                                  .map(([k, x]) => k + " · " + x)
+                                  .join(" / ")}
+                              </small>
+                            </p>
+                            <code>{v.snapshot_id}</code>
+                          </article>
+                        ))}
+                      </section>
+                    )}
+                    {page === "Changes" && (
+                      <Changes s={s} list={list} baseline={baseline} />
+                    )}
+                    {page === "Exports" && (
+                      <section>
+                        <h2>Download snapshot</h2>
+                        <Workloads s={s} />
+                        {s.findings
+                          ?.filter((f) => f.category === "recovery")
+                          .map((f, i) => (
+                            <p key={i} className="warn">
+                              {f.summary}
+                            </p>
+                          ))}
+                        <p>
+                          Compose includes running Docker containers only. Host
+                          services and Nginx routes require separate recovery.
+                        </p>
+                        <p>
+                          Files can reveal internal topology. Verify the Compose
+                          draft in isolation and supply secrets and volume data
+                          separately.
+                        </p>
+                        <div className="row">
+                          {Object.entries({
+                            json: "JSON",
+                            markdown: "Markdown",
+                            mermaid: "Application map",
+                            "mermaid-full": "Full Mermaid",
+                            compose: "Compose draft",
+                          }).map(([f, name]) => (
+                            <a
+                              key={f}
+                              href="#download"
+                              onClick={(event) => {
+                                event.preventDefault();
+                                download(id, f).catch((e) => E(e.message));
+                              }}
+                            >
+                              {name}
+                            </a>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </>
         )}
       </main>
-    </>
+    </div>
   );
 }
 createRoot(document.getElementById("app")).render(<App />);

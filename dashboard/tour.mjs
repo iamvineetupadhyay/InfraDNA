@@ -13,7 +13,8 @@ const click = async (name) =>
   page.getByRole("button", { name, exact: true }).click();
 const pause = () => page.waitForTimeout(2600);
 try {
-  await page.goto(process.env.LAB_URL);
+  await page.goto(process.env.LAB_URL + "#session=" + process.env.LAB_TOKEN);
+  await click("demo");
   await page.getByText("Collector results").waitFor();
   await pause();
   await click("Infrastructure map");

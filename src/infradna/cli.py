@@ -7,8 +7,11 @@ from pathlib import Path
 
 import typer
 
+from .activity import activity, failure, mark_seen
+from .jobs import Queue
 from .output import render
 from .scan import COLLECTORS, DEFAULTS, AuthenticationError, collect
+from .scheduler import Schedule, Scheduler, change_schedule, configure, schedules
 from .store import Profile, compare, database, get, history, profiles, register, save
 
 app = typer.Typer(
@@ -18,6 +21,76 @@ app = typer.Typer(
 )
 hosts = typer.Typer(help="Manage SSH profiles on this computer.")
 app.add_typer(hosts, name="host")
+plans = typer.Typer(help="Manage local snapshot schedules.")
+app.add_typer(plans, name="schedule")
+
+
+@plans.command("set")
+def plan_set(
+    profile: str,
+    minutes: int = typer.Option(..., min=5, max=43200),
+    docker: bool = False,
+    collectors: str = ",".join(DEFAULTS),
+):
+    """Enable or replace a recurring schedule. Explicitly opt in to Docker."""
+    selected = collectors.split(",")
+    if docker and "docker" not in selected:
+        selected.append("docker")
+    due = configure(
+        Schedule(profile=profile, minutes=minutes, collectors=selected, docker=docker)
+    )
+    typer.echo(json.dumps({"profile": profile, "next_run": due}))
+
+
+@plans.command("list")
+def plan_list():
+    """Print schedules and UTC next run times in Unix seconds."""
+    typer.echo(json.dumps(schedules(), indent=2))
+
+
+@plans.command("pause")
+def pause(profile: str):
+    """Stop future runs without discarding settings."""
+    change_schedule(profile, "pause")
+
+
+@plans.command("resume")
+def resume(profile: str):
+    """Enable a saved schedule."""
+    change_schedule(profile, "resume")
+
+
+@plans.command("remove")
+def remove(profile: str):
+    """Remove a schedule without deleting its snapshots."""
+    change_schedule(profile, "remove")
+
+
+@app.command()
+def scheduler(parallel: int = typer.Option(1, min=1, max=4)):
+    """Run existing schedules in the foreground without starting a web server."""
+    queue = Queue(parallel)
+    typer.echo("Running saved schedules. Press Ctrl+C to stop.")
+    try:
+        Scheduler(queue).run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        queue.shutdown()
+
+
+@app.command()
+def alerts(
+    unread: bool = False, read: int | None = typer.Option(None, min=1, max=2**63 - 1)
+):
+    """List local alerts or mark an alert read by sequence number."""
+    if read is not None:
+        mark_seen(read, single=True)
+    typer.echo(
+        json.dumps(
+            [a for a in activity()["alerts"] if not unread or not a["seen"]], indent=2
+        )
+    )
 
 
 @hosts.command()
@@ -97,11 +170,13 @@ def scan(
                 **({"privileged_owners": True} if privileged_owners else {}),
             )
         except AuthenticationError:
+            failure(name, False)
             typer.echo(
                 f"{name}: SSH authentication or host-key verification failed.", err=True
             )
             return 3
         if "connection failed" in s.collector_status.values() and not s.assets:
+            failure(name, False)
             typer.echo(
                 f"{name}: SSH connection failed. Check address, port and network route.",
                 err=True,
@@ -183,8 +258,7 @@ def dashboard(
     from .api import api
 
     api.state.workers = parallel
-    if read_only:
-        api.state.token = None
+    api.state.read_only = read_only
     url = f"http://127.0.0.1:{port}/"
     if api.state.token:
         url += "#session=" + api.state.token

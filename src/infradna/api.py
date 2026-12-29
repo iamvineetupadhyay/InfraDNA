@@ -8,9 +8,18 @@ from uuid import uuid4
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
+from .activity import activity, mark_seen
 from .connect import Connection, SetupError, connect, pick
 from .jobs import Busy, Queue, ScanRequest
 from .output import render
+from .scheduler import (
+    Schedule,
+    Scheduler,
+    change_schedule,
+    configure,
+    schedules,
+    target,
+)
 from .store import Profile, compare, get, history, profiles, register
 from .topology import application_ids
 
@@ -18,14 +27,21 @@ from .topology import application_ids
 @asynccontextmanager
 async def lifespan(app):
     app.state.queue = Queue(app.state.workers)
+    timer = None if app.state.read_only else Scheduler(app.state.queue)
+    app.state.timer = timer
+    if timer:
+        timer.thread.start()
     try:
         yield
     finally:
+        if timer:
+            timer.close()
         app.state.queue.shutdown()
 
 
 api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 api.state.workers = 1
+api.state.read_only = False
 api.state.token = secrets.token_urlsafe(32)
 
 
@@ -61,15 +77,14 @@ async def guard(request, call_next):
         or (origin and origin != "http://" + host)
     ):
         return error(403)
-    if request.method not in ("GET", "HEAD"):
-        if (
-            not origin
-            or not api.state.token
-            or not secrets.compare_digest(
-                request.headers.get("x-infradna-token", "").encode(),
-                api.state.token.encode(),
-            )
+    if request.url.path not in ("/", "/app.js", "/app.css"):
+        if not api.state.token or not secrets.compare_digest(
+            request.headers.get("x-infradna-token", "").encode(),
+            api.state.token.encode(),
         ):
+            return error(403)
+    if request.method not in ("GET", "HEAD"):
+        if not origin or api.state.read_only:
             return error(403)
         size = request.headers.get("content-length", "0")
         if (
@@ -116,7 +131,51 @@ def css():
 
 @api.get("/api/v1/session")
 def session():
-    return {"local": sys.platform == "linux", "read_only": not api.state.token}
+    return {"local": sys.platform == "linux", "read_only": api.state.read_only}
+
+
+@api.get("/api/v1/fleet")
+def fleet():
+    timer = api.state.timer
+    return dict(
+        **activity(),
+        schedules=schedules(),
+        jobs=api.state.queue.active(),
+        scheduler="off"
+        if not timer
+        else "error"
+        if timer.error or not timer.thread.is_alive()
+        else "on",
+    )
+
+
+@api.get("/api/v1/schedules")
+def list_schedules():
+    return schedules()
+
+
+@api.post("/api/v1/schedules")
+def set_schedule(plan: Schedule):
+    return {"next_run": configure(plan)}
+
+
+@api.post("/api/v1/schedules/{profile}/{action}")
+def update_schedule(profile: str, action: str):
+    change_schedule(profile, action)
+    return {"profile": profile, "action": action}
+
+
+@api.get("/api/v1/alerts")
+def alerts():
+    return activity()["alerts"]
+
+
+@api.post("/api/v1/alerts/{seq}/read")
+def read_alert(seq: int, through: bool = False):
+    if not 0 < seq < 2**63:
+        raise ValueError
+    mark_seen(seq, single=not through)
+    return {"read": seq}
 
 
 @api.post("/api/v1/hosts", status_code=201)
@@ -139,13 +198,7 @@ def verify_connection(form: Connection):
 
 @api.post("/api/v1/scans", status_code=202)
 def start(spec: ScanRequest):
-    if spec.profile == "local":
-        if sys.platform != "linux":
-            raise ValueError
-        profile = None
-    else:
-        profile = profiles()[spec.profile]
-    return api.state.queue.start(spec, profile)
+    return api.state.queue.start(spec, target(spec.profile))
 
 
 @api.get("/api/v1/scans/{id}")
